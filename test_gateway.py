@@ -88,12 +88,13 @@ def test_mode_b_missing_cpacs(monkeypatch, tmp_path):
     assert out["error"]["type"] == "missing_input"
 
 
-def test_dashboard_serves_status(tmp_path):
+def test_dashboard_serves_status(tmp_path, monkeypatch):
     import socket
     import threading
 
     from aircraft_mcp.dashboard import serve_dashboard
 
+    monkeypatch.delenv("AIRCRAFT_DASHBOARD_HOST", raising=False)
     log = ProgressLog(tmp_path)
     log.start("c1", "tigl_open_cpacs")
     log.end("c1", "tigl_open_cpacs", ok=True)
@@ -218,6 +219,7 @@ def test_dashboard_serves_session_reports(tmp_path, monkeypatch):
 
     # The laptop default. The container image sets this to "*", and this
     # suite is also run inside the image.
+    monkeypatch.delenv("AIRCRAFT_DASHBOARD_HOST", raising=False)
     monkeypatch.delenv("AIRCRAFT_DASHBOARD_ALLOWED_HOSTS", raising=False)
     import threading
     import time
@@ -512,11 +514,13 @@ def test_resolve_finds_a_server_beside_the_interpreter_without_path(monkeypatch,
     from aircraft_mcp import server
 
     env = tmp_path / "env"
-    (env / "bin").mkdir(parents=True)
-    fake = env / "bin" / "tigl-mcp"
-    fake.write_text("#!/bin/sh\n")
+    scripts = env / ("Scripts" if os.name == "nt" else "bin")
+    scripts.mkdir(parents=True)
+    fake = scripts / ("tigl-mcp.exe" if os.name == "nt" else "tigl-mcp")
+    fake.write_bytes(b"MZ" if os.name == "nt" else b"#!/bin/sh\n")
     fake.chmod(0o755)
-    monkeypatch.setattr(sys, "executable", str(env / "bin" / "python"))
+    interpreter = env / ("python.exe" if os.name == "nt" else "bin/python")
+    monkeypatch.setattr(sys, "executable", str(interpreter))
     monkeypatch.setattr(sys, "prefix", str(env))
     monkeypatch.setenv("PATH", str(tmp_path / "nowhere"))
     assert server._resolve("tigl-mcp") == str(fake)
