@@ -103,6 +103,15 @@ async def _call(c, name, args=None):
 
 def _gone(pid: int) -> None:
     for _ in range(100):
+        # Linux keeps an exited child in /proc as a zombie until its parent
+        # reaps it. It is already unable to execute and therefore "gone" for
+        # the server-watch behavior these tests exercise.
+        stat = Path(f"/proc/{pid}/stat")
+        try:
+            if stat.is_file() and stat.read_text().split()[2] == "Z":
+                return
+        except (OSError, IndexError):
+            pass
         try:
             os.kill(pid, 0)
         except ProcessLookupError:
