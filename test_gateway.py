@@ -523,7 +523,9 @@ def test_resolve_finds_a_server_beside_the_interpreter_without_path(monkeypatch,
     monkeypatch.setattr(sys, "executable", str(interpreter))
     monkeypatch.setattr(sys, "prefix", str(env))
     monkeypatch.setenv("PATH", str(tmp_path / "nowhere"))
-    assert server._resolve("tigl-mcp") == str(fake)
+    assert os.path.normcase(server._resolve("tigl-mcp") or "") == os.path.normcase(
+        str(fake)
+    )
     assert server._resolve("no-such-server") is None
 
 
