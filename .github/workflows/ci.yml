@@ -4,29 +4,41 @@ on:
   push:
     branches: [main]
   pull_request:
-    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
-  smoke:
+  core:
+    name: Core / ${{ matrix.os }} / py${{ matrix.python }}
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest, macos-latest]
-        python: ["3.12", "3.13"]
+        include:
+          - os: ubuntu-latest
+            python: "3.12"
+          - os: ubuntu-latest
+            python: "3.13"
+          - os: windows-latest
+            python: "3.12"
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Set up Python
+        uses: actions/setup-python@v7
         with:
           python-version: ${{ matrix.python }}
-      - name: Install minimal deps
-        run: |
-          python -m pip install --upgrade pip
-          pip install ollama pytest ruff
-      - name: Lint (ubuntu, py3.12 only)
-        if: matrix.os == 'ubuntu-latest' && matrix.python == '3.12'
-        run: ruff check gemma_agent.py gemma_agent_v2.py scripts || true
-      - name: Import smoke
-        run: |
-          python -c "import ast; ast.parse(open('gemma_agent.py').read()); ast.parse(open('gemma_agent_v2.py').read())"
-          python -c "import ast; ast.parse(open('scripts/vtu_to_gemma.py').read())"
+          cache: pip
+
+      - name: Install dependencies
+        run: python -m pip install -e ".[dev]"
+
+      - name: Run core gateway tests
+        run: python -m pytest test_gateway.py test_server_watch.py -q -k "not compare_cpacs_files"

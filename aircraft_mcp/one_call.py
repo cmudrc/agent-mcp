@@ -196,7 +196,12 @@ def register(gw: Any) -> list[str]:
         description = spec["schema"]["function"]["description"]
         if gw_name != local_name:
             description += f" (The local agent calls this tool {local_name}.)"
-        gw.tool(off_the_event_loop(_prints_to_stderr(spec["handler"])), name=gw_name, description=description)
+        gw.tool(
+            off_the_event_loop(_prints_to_stderr(spec["handler"])),
+            name=gw_name,
+            description=description,
+            run_in_thread=False,
+        )
         added.append(gw_name)
     gw.tool(compare_cpacs_files)
     added.append("compare_cpacs_files")

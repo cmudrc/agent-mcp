@@ -18,12 +18,12 @@ import json
 import threading
 import time
 import uuid
-from pathlib import Path
 from collections.abc import Callable
+from pathlib import Path
 from typing import Any
 
 from fastmcp.server.middleware import Middleware, MiddlewareContext
-from fastmcp.tools.tool import ToolResult
+from fastmcp.tools import ToolResult
 from mcp.types import TextContent
 
 from aircraft_mcp import restricted, run_files
@@ -125,6 +125,21 @@ class StageMiddleware(Middleware):
                 structured_content=refused,
             )
         token = self.watch.begin(tool) if self.watch is not None else None
+        if self.watch is not None and token is not None:
+            stopped = await self.watch.preflight(token, tool)
+            if stopped is not None:
+                self.log.end(call_id, tool, ok=False, error=stopped["error"]["type"])
+                rl.tool_result(
+                    tool,
+                    stopped,
+                    call_id=call_id,
+                    duration_s=time.time() - t0,
+                    ok=False,
+                )
+                return ToolResult(
+                    content=[TextContent(type="text", text=json.dumps(stopped))],
+                    structured_content=stopped,
+                )
         try:
             result = await call_next(context)
         except Exception as exc:

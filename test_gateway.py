@@ -88,12 +88,13 @@ def test_mode_b_missing_cpacs(monkeypatch, tmp_path):
     assert out["error"]["type"] == "missing_input"
 
 
-def test_dashboard_serves_status(tmp_path):
+def test_dashboard_serves_status(tmp_path, monkeypatch):
     import socket
     import threading
 
     from aircraft_mcp.dashboard import serve_dashboard
 
+    monkeypatch.delenv("AIRCRAFT_DASHBOARD_HOST", raising=False)
     log = ProgressLog(tmp_path)
     log.start("c1", "tigl_open_cpacs")
     log.end("c1", "tigl_open_cpacs", ok=True)
@@ -218,6 +219,7 @@ def test_dashboard_serves_session_reports(tmp_path, monkeypatch):
 
     # The laptop default. The container image sets this to "*", and this
     # suite is also run inside the image.
+    monkeypatch.delenv("AIRCRAFT_DASHBOARD_HOST", raising=False)
     monkeypatch.delenv("AIRCRAFT_DASHBOARD_ALLOWED_HOSTS", raising=False)
     import threading
     import time
@@ -348,8 +350,9 @@ def test_mode_a_client_lets_the_gateway_record_its_end(monkeypatch):
     import sys
 
     sys.path.insert(0, str(Path(__file__).resolve().parent))
-    import mcp_agent
     from fastmcp.client.transports import StdioTransport
+
+    import mcp_agent
 
     monkeypatch.setattr(mcp_agent, "_server_cmd", lambda: sys.executable)
     transport = mcp_agent._gateway_transport(
@@ -412,7 +415,7 @@ def test_gateway_offers_the_one_call_tools_without_name_clashes(tmp_path):
                          "nseg_run_cpacs_mission", "export_flow_field", "render_flow_image",
                          "compare_cpacs_files"):
                 assert name in tools, name
-            props = tools["su2_run_aero"].inputSchema["properties"]
+            props = tools["su2_run_aero"].input_schema["properties"]
             assert {"cpacs_path", "mach", "aoa", "altitude_ft", "step_path", "preset"} <= set(props)
             status = (await c.call_tool("gateway_status", {})).data
             assert "su2_run_aero" in status["one_call_tools"]
@@ -511,14 +514,18 @@ def test_resolve_finds_a_server_beside_the_interpreter_without_path(monkeypatch,
     from aircraft_mcp import server
 
     env = tmp_path / "env"
-    (env / "bin").mkdir(parents=True)
-    fake = env / "bin" / "tigl-mcp"
-    fake.write_text("#!/bin/sh\n")
+    scripts = env / ("Scripts" if os.name == "nt" else "bin")
+    scripts.mkdir(parents=True)
+    fake = scripts / ("tigl-mcp.exe" if os.name == "nt" else "tigl-mcp")
+    fake.write_bytes(b"MZ" if os.name == "nt" else b"#!/bin/sh\n")
     fake.chmod(0o755)
-    monkeypatch.setattr(sys, "executable", str(env / "bin" / "python"))
+    interpreter = env / ("python.exe" if os.name == "nt" else "bin/python")
+    monkeypatch.setattr(sys, "executable", str(interpreter))
     monkeypatch.setattr(sys, "prefix", str(env))
     monkeypatch.setenv("PATH", str(tmp_path / "nowhere"))
-    assert server._resolve("tigl-mcp") == str(fake)
+    assert os.path.normcase(server._resolve("tigl-mcp") or "") == os.path.normcase(
+        str(fake)
+    )
     assert server._resolve("no-such-server") is None
 
 
@@ -540,9 +547,8 @@ def test_one_call_tool_progress_text_goes_to_stderr_not_stdout(tmp_path, capsys)
 
         async def check():
             async with Client(gw) as c:
-                props = (
-                    {t.name: t for t in await c.list_tools()}["su2_run_aero"].inputSchema["properties"]
-                )
+                tools = {t.name: t for t in await c.list_tools()}
+                props = tools["su2_run_aero"].input_schema["properties"]
                 assert {"cpacs_path", "mach"} <= set(props)  # the wrapper keeps the inputs
                 capsys.readouterr()
                 r = await c.call_tool("su2_run_aero", {"cpacs_path": str(tmp_path / "a.xml")}, raise_on_error=False)
@@ -624,7 +630,8 @@ def test_served_over_http_a_slow_one_call_tool_does_not_stop_the_gateway_answeri
 
         async def check():
             async with Client(gw) as c:
-                props = {t.name: t for t in await c.list_tools()}["su2_run_aero"].inputSchema["properties"]
+                tools = {t.name: t for t in await c.list_tools()}
+                props = tools["su2_run_aero"].input_schema["properties"]
                 assert {"cpacs_path", "mach"} <= set(props)  # the wrapper keeps the inputs
                 slow = asyncio.create_task(
                     c.call_tool("su2_run_aero", {"cpacs_path": str(tmp_path / "a.xml")}, raise_on_error=False)
