@@ -32,7 +32,7 @@ from typing import Any
 
 from fastmcp import FastMCP
 from fastmcp.client.transports import StdioTransport
-from fastmcp.server.proxy import ProxyClient
+from fastmcp.server.providers.proxy import ProxyClient, ProxyProvider
 
 from aircraft_mcp import one_call, run_files
 from aircraft_mcp.local_agent import run_local_agent
@@ -151,7 +151,11 @@ def build_gateway(
         # The proxy makes a client per call from this one, so the watch can
         # give it a new connection when the server's process has stopped.
         client = ProxyClient(new_transport())
-        gw.mount(FastMCP.as_proxy(client), prefix=prefix)
+        # Add the proxy provider directly so gateway middleware sees upstream
+        # connection failures before FastMCP converts them to error results.
+        # Client clones share the keep-alive stdio transport, preserving one
+        # supervised subprocess per mounted server.
+        gw.add_provider(ProxyProvider(client.new), namespace=prefix)
         watch.add(prefix, command, client, new_transport)
         mounted.append(prefix)
 
@@ -222,6 +226,6 @@ def build_gateway(
 
     # A whole agent run can take half an hour; served over HTTP it must not
     # hold the server's event loop either.
-    gw.tool(one_call.off_the_event_loop(run_aircraft_analysis))
+    gw.tool(one_call.off_the_event_loop(run_aircraft_analysis), run_in_thread=False)
 
     return gw, log, skipped

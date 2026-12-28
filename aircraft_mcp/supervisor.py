@@ -89,6 +89,23 @@ class ServerWatch:
         server = self.owner(tool)
         return None if server is None else (server, server.generation)
 
+    async def preflight(
+        self, token: tuple[Mounted, int], tool: str
+    ) -> dict[str, Any] | None:
+        """Restart a backend found dead before a call, without running the call.
+
+        FastMCP 4 reconnects a dead keep-alive stdio transport automatically.
+        Detect it first so the gateway preserves its contract: the first call
+        after a backend stop reports ``server_stopped`` and is not replayed.
+        """
+        server, generation = token
+        if not self._transport_dead(server):
+            return None
+        async with server.lock:
+            if server.generation == generation and self._transport_dead(server):
+                await self._restart(server, tool, "backend connection closed")
+            return self._stopped_error(server, tool)
+
     def succeeded(self, token: tuple[Mounted, int]) -> None:
         with self._guard:
             token[0].state = "running"
@@ -99,6 +116,9 @@ class ServerWatch:
         server, generation = token
         async with server.lock:
             if server.generation == generation:
+                if self._transport_dead(server):
+                    await self._restart(server, tool, f"{type(exc).__name__}: {exc}")
+                    return self._stopped_error(server, tool)
                 state, _ = await self._probe(server, PING_TIMEOUT_S)
                 if state != "dead":
                     with self._guard:
@@ -112,6 +132,9 @@ class ServerWatch:
 
         async def check(server: Mounted) -> None:
             async with server.lock:
+                if self._transport_dead(server):
+                    await self._restart(server, "gateway_status", "backend connection closed")
+                    return
                 state, cause = await self._probe(server, PING_TIMEOUT_S)
                 if state == "dead":
                     await self._restart(server, "gateway_status", cause or "no answer")
@@ -159,6 +182,16 @@ class ServerWatch:
                 return ("busy" if scope.cancelled_caught else "running"), None
         except Exception as exc:
             return "dead", f"{type(exc).__name__}: {exc}"
+
+    @staticmethod
+    def _transport_dead(server: Mounted) -> bool:
+        """Whether FastMCP's keep-alive transport has observed a closed backend."""
+        transport = server.client.transport
+        task = getattr(transport, "_connect_task", None)
+        if task is not None and task.done():
+            return True
+        check = getattr(transport, "_is_session_dead", None)
+        return bool(check is not None and check())
 
     async def _restart(self, server: Mounted, found_by: str, cause: str) -> None:
         await self._replace_connection(server)
